@@ -1017,6 +1017,31 @@ class ExcelExporter:
 
     def _create_breakeven_analysis_sheet(self, workbook, formats, scenario_data):
         """Create breakeven analysis sheet with interactive controls and styling similar to sensitivity analysis."""
+        
+        def calculate_buy_cost_with_multiplier(base_params, multiplier=1.0):
+            """Calculate buy cost with a multiplier applied to base prices."""
+            buy_cost = 0.0
+            buy_selector = base_params['buy_selector'] or []
+            
+            # One-time purchase (apply multiplier)
+            if 'one_time' in buy_selector:
+                buy_cost += base_params['product_price'] * multiplier
+            
+            # Subscription with escalation (apply multiplier to base subscription price)
+            if 'subscription' in buy_selector:
+                subscription_price = base_params['subscription_price'] * multiplier
+                subscription_increase = base_params['subscription_increase'] / 100.0
+                useful_life = int(base_params['useful_life'])
+                wacc = base_params['wacc'] / 100.0
+                
+                # Calculate NPV of subscription payments over useful life
+                for year in range(1, useful_life + 1):
+                    payment = subscription_price * ((1 + subscription_increase) ** (year - 1))
+                    pv = payment / ((1 + wacc) ** year)
+                    buy_cost += pv
+            
+            return buy_cost
+        
         ws = workbook.add_worksheet(self.BREAKEVEN_SHEET)
         
         # Create special formats for interactive elements (consistent with sensitivity analysis)
@@ -1057,15 +1082,37 @@ class ExcelExporter:
             'fte_count': safe_float(scenario_data.get('fte_count', 2)),
             'prob_success': safe_float(scenario_data.get('prob_success', 80)),
             'wacc': safe_float(scenario_data.get('wacc', 8)),
+            'useful_life': safe_float(scenario_data.get('useful_life', 5)),
             'tech_risk': safe_float(scenario_data.get('tech_risk', 0)),
             'vendor_risk': safe_float(scenario_data.get('vendor_risk', 0)),
             'market_risk': safe_float(scenario_data.get('market_risk', 0)),
             'misc_costs': safe_float(scenario_data.get('misc_costs', 0)),
             'product_price': safe_float(scenario_data.get('product_price', 0)),
-            'subscription_price': safe_float(scenario_data.get('subscription_price', 0))
+            'subscription_price': safe_float(scenario_data.get('subscription_price', 0)),
+            'subscription_increase': safe_float(scenario_data.get('subscription_increase', 0)),
+            'buy_selector': scenario_data.get('buy_selector', [])
         }
         
-        buy_cost = base_params['product_price'] + base_params['subscription_price']
+        # Calculate proper buy cost using same logic as simulation
+        buy_cost = 0.0
+        buy_selector = base_params['buy_selector'] or []
+        
+        # One-time purchase
+        if 'one_time' in buy_selector:
+            buy_cost += base_params['product_price']
+        
+        # Subscription with escalation (NPV calculation)
+        if 'subscription' in buy_selector:
+            subscription_price = base_params['subscription_price']
+            subscription_increase = base_params['subscription_increase'] / 100.0
+            useful_life = int(base_params['useful_life'])
+            wacc = base_params['wacc'] / 100.0  # Convert percentage to decimal
+            
+            # Calculate NPV of subscription payments over useful life
+            for year in range(1, useful_life + 1):
+                payment = subscription_price * ((1 + subscription_increase) ** (year - 1))
+                pv = payment / ((1 + wacc) ** year)
+                buy_cost += pv
         
         # ===========================================
         # SECTION 1: CURRENT SCENARIO BASELINE
@@ -1263,7 +1310,7 @@ class ExcelExporter:
         row += 1
         
         # 25% lower buy cost
-        low_buy_cost = buy_cost * 0.75
+        low_buy_cost = calculate_buy_cost_with_multiplier(base_params, 0.75)
         ws.write_string(row, 0, '25% Lower Buy Cost', formats['text'])
         ws.write_number(row, 1, low_buy_cost, formats['currency'])
         ws.write_number(row, 2, build_cost_ref, formats['currency'])
@@ -1274,7 +1321,7 @@ class ExcelExporter:
         row += 1
         
         # 25% higher buy cost
-        high_buy_cost = buy_cost * 1.25
+        high_buy_cost = calculate_buy_cost_with_multiplier(base_params, 1.25)
         ws.write_string(row, 0, '25% Higher Buy Cost', formats['text'])
         ws.write_number(row, 1, high_buy_cost, formats['currency'])
         ws.write_number(row, 2, build_cost_ref, formats['currency'])
